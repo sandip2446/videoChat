@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Random Video Chat (No Registration)</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: #121212;
+            color: #ffffff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+            overflow: hidden;
+        }
+        
+        header {
+            margin-top: 20px;
+            margin-bottom: 20px;
+            text-align: center;
+        }
+        
+        h2 { 
+            margin: 0;
+            font-weight: 300;
+            letter-spacing: 1px;
+        }
+
+        #video-container {
+            display: flex;
+            width: 90%;
+            max-width: 1000px;
+            height: 60vh;
+            justify-content: center;
+            gap: 15px;
+            margin-bottom: 20px;
+            position: relative;
+        }
+
+        .video-wrapper {
+            position: relative;
+            width: 48%;
+            height: 100%;
+            background: #1e1e1e;
+            border-radius: 12px;
+            overflow: hidden;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+            border: 1px solid #333;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            background: #000;
+        }
+
+        /* Mobile responsive: stack videos */
+        @media (max-width: 700px) {
+            #video-container { flex-direction: column; height: 75vh; gap: 10px; }
+            .video-wrapper { width: 100%; height: 48%; }
+        }
+
+        .controls {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+            z-index: 10;
+        }
+
+        button {
+            padding: 15px 50px;
+            font-size: 18px;
+            border: none;
+            border-radius: 50px;
+            cursor: pointer;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: transform 0.2s, background 0.2s, box-shadow 0.2s;
+            box-shadow: 0 4px 15px rgba(255, 68, 68, 0.4);
+            background: #ff4444; 
+            color: white;
+            outline: none;
+        }
+
+        button:hover { 
+            background: #ff2222; 
+            transform: translateY(-2px); 
+            box-shadow: 0 6px 20px rgba(255, 68, 68, 0.6);
+        }
+        
+        button:active {
+            transform: translateY(0);
+        }
+
+        button:disabled { 
+            background: #444; 
+            color: #888;
+            cursor: not-allowed; 
+            transform: none; 
+            box-shadow: none; 
+        }
+        
+        #status { 
+            font-size: 16px; 
+            color: #bbb; 
+            font-style: italic;
+            min-height: 24px;
+            text-align: center;
+            padding: 0 10px;
+        }
+
+        .my-label {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            background: rgba(0,0,0,0.6);
+            color: white;
+            padding: 4px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            pointer-events: none;
+            backdrop-filter: blur(4px);
+        }
+
+        /* Pulse animation for waiting */
+        @keyframes pulse {
+            0% { box-shadow: 0 0 0 0 rgba(255, 68, 68, 0.4); }
+            70% { box-shadow: 0 0 0 10px rgba(255, 68, 68, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(255, 68, 68, 0); }
+        }
+        
+        .searching {
+            animation: pulse 2s infinite;
+        }
+    </style>
+</head>
+<body>
+
+    <header>
+        <h2>Anonymous Video Chat</h2>
+    </header>
+
+    <div id="video-container">
+        <div class="video-wrapper">
+            <video id="localVideo" autoplay muted playsinline></video>
+            <span class="my-label">You</span>
+        </div>
+        <div class="video-wrapper">
+            <video id="remoteVideo" autoplay playsinline></video>
+            <span class="my-label">Stranger</span>
+        </div>
+    </div>
+
+    <div class="controls">
+        <p id="status">Initializing camera...</p>
+        <button id="nextBtn" onclick="findNewPartner()" disabled>Start Chat</button>
+    </div>
+
+    <!-- 1. Load Firebase SDK (Compat version for HTML usage) -->
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+    
+    <!-- 2. Load PeerJS (Handles the Video Connection) -->
+    <script src="https://unpkg.com/peerjs@1.5.0/dist/peerjs.min.js"></script>
+
+    <script>
+        // --- YOUR CONFIGURATION ---
+        const firebaseConfig = {
+            apiKey: "AIzaSyBMt7ZBB_onQizBL1iruXmCJP8V_TsNArA",
+            authDomain: "videocall-ca4e2.firebaseapp.com",
+            databaseURL: "https://videocall-ca4e2-default-rtdb.firebaseio.com",
+            projectId: "videocall-ca4e2",
+            storageBucket: "videocall-ca4e2.firebasestorage.app",
+            messagingSenderId: "214641433634",
+            appId: "1:214641433634:web:9b050e3c6121ba2d5f3e7b",
+            measurementId: "G-2Y0FMSRQQW"
+        };
+        // ---------------------
+
+        // Initialize Firebase
+        try {
+            firebase.initializeApp(firebaseConfig);
+        } catch (e) {
+            console.error("Firebase init error", e);
+            document.getElementById('status').innerText = "Error: Check Firebase Config";
+        }
+        
+        const db = firebase.database();
+        
+        let localStream;
+        let peer;
+        let currentCall;
+        let myPeerId;
+
+        // HTML Elements
+        const localVideo = document.getElementById('localVideo');
+        const remoteVideo = document.getElementById('remoteVideo');
+        const statusText = document.getElementById('status');
+        const nextBtn = document.getElementById('nextBtn');
+
+        // 1. Start Camera immediately
+        navigator.mediaDevices.getUserMedia({ video: true, audio: true })
+            .then(stream => {
+                localStream = stream;
+                localVideo.srcObject = stream;
+                statusText.innerText = "Camera ready. Click 'Start Chat' to find someone.";
+                nextBtn.disabled = false;
+                
+                // Initialize PeerJS (Connect to free PeerJS cloud)
+                peer = new Peer();
+                
+                peer.on('open', id => {
+                    myPeerId = id;
+                    console.log("My Peer ID:", id);
+                });
+
+                peer.on('error', err => {
+                    console.error(err);
+                    statusText.innerText = "Connection Error: " + (err.type || err);
+                    nextBtn.classList.remove('searching');
+                });
+
+                // Listen for incoming calls
+                peer.on('call', call => {
+                    // If we are already in a call, ignore new ones
+                    if(currentCall) { 
+                        return; 
+                    }
+                    
+                    statusText.innerText = "Stranger connected!";
+                    nextBtn.innerText = "Next Person";
+                    nextBtn.classList.remove('searching');
+                    
+                    call.answer(localStream); // Answer with our stream
+                    handleCall(call);
+                });
+            })
+            .catch(err => {
+                console.error(err);
+                statusText.innerText = "Error: Camera access denied. Please allow camera permissions.";
+                statusText.style.color = "#ff4444";
+            });
+
+        // 2. Logic to Find a Partner
+        async function findNewPartner() {
+            // Disconnect current partner if any
+            if (currentCall) {
+                currentCall.close();
+                currentCall = null;
+            }
+            remoteVideo.srcObject = null;
+            nextBtn.disabled = true;
+            nextBtn.classList.add('searching');
+            statusText.innerText = "Searching for someone...";
+
+            // Look in the 'queue' in Firebase
+            const queueRef = db.ref('queue');
+            
+            // Check if someone is waiting
+            // 'once' reads the data one time
+            try {
+                const snapshot = await queueRef.once('value');
+                const queue = snapshot.val();
+
+                if (queue) {
+                    // Someone is waiting! 
+                    const keys = Object.keys(queue);
+                    let partnerKey = null;
+                    let partnerPeerId = null;
+
+                    // Simple loop to find someone who isn't ME
+                    for (let key of keys) {
+                        if (queue[key] !== myPeerId) {
+                            partnerKey = key;
+                            partnerPeerId = queue[key];
+                            break;
+                        }
+                    }
+
+                    if (partnerKey) {
+                        // We found a match!
+                        
+                        // 1. Remove them from queue so no one else calls them
+                        // Note: In a real app, use transactions to prevent race conditions
+                        await db.ref('queue/' + partnerKey).remove();
+
+                        // 2. Call them
+                        statusText.innerText = "Found someone! Connecting...";
+                        const call = peer.call(partnerPeerId, localStream);
+                        handleCall(call);
+                        
+                        nextBtn.disabled = false;
+                        nextBtn.innerText = "Next Person";
+                        nextBtn.classList.remove('searching');
+                    } else {
+                        // The only person in the queue is me
+                        addToQueue();
+                    }
+
+                } else {
+                    addToQueue();
+                }
+            } catch (error) {
+                console.error("Firebase Error:", error);
+                statusText.innerText = "Database Error: " + error.code;
+                nextBtn.disabled = false;
+                nextBtn.classList.remove('searching');
+            }
+        }
+
+        function addToQueue() {
+            // No one is waiting. Add myself to the queue.
+            const myEntry = db.ref('queue').push();
+            myEntry.set(myPeerId);
+            
+            // If I disconnect/close tab, remove me from queue automatically
+            myEntry.onDisconnect().remove();
+
+            statusText.innerText = "Waiting for a stranger to connect...";
+            nextBtn.disabled = false;
+            nextBtn.innerText = "Stop / Next";
+            // Keep the searching animation going
+        }
+
+        // 3. Handle the Video Stream
+        function handleCall(call) {
+            currentCall = call;
+            
+            call.on('stream', remoteStream => {
+                remoteVideo.srcObject = remoteStream;
+                statusText.innerText = "Connected!";
+            });
+
+            call.on('close', () => {
+                remoteVideo.srcObject = null;
+                statusText.innerText = "Stranger disconnected.";
+                currentCall = null;
+                nextBtn.innerText = "Find New Partner";
+            });
+            
+            call.on('error', (err) => {
+                 console.log(err);
+                 statusText.innerText = "Call dropped.";
+            });
+        }
+    </script>
+</body>
+</html>
